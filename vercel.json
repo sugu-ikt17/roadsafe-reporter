@@ -1,0 +1,9 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "framework": "vite",
+  "rewrites": [
+    { "source": "/gov-dashboard.html", "destination": "/gov-dashboard.html" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}
