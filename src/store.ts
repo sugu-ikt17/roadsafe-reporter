@@ -103,13 +103,21 @@ export async function uploadImage(file: File): Promise<string> {
   return data.publicUrl;
 }
 
-export async function addReport(report: Omit<Report, 'id' | 'status' | 'created_at'>): Promise<Report> {
+export async function addReport(report: Omit<Report, 'id' | 'status' | 'created_at'> & { ai_detected?: string; ai_severity?: string; ai_confidence?: number }): Promise<Report> {
   const { data: newReport, error } = await supabase
     .from('pothole_reports')
     .insert([{
-      ...report,
+      user_id: report.user_id,
+      image_url: report.image_url,
+      hazard_type: report.hazard_type,
+      description: report.description,
+      latitude: report.latitude,
+      longitude: report.longitude,
       status: 'Pending',
       created_at: new Date().toISOString(),
+      ai_detected: report.ai_detected || null,
+      ai_severity: report.ai_severity || null,
+      ai_confidence: report.ai_confidence || null,
     }])
     .select()
     .single();

@@ -21,6 +21,9 @@ export interface Report {
   longitude: number;
   status: ReportStatus;
   created_at: string;
+  ai_detected?: string;
+  ai_severity?: string;
+  ai_confidence?: number;
 }
 
 export interface AppNotification {

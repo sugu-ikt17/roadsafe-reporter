@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { HAZARD_TYPES, HazardType } from '../types';
 import { addReport, uploadImage } from '../store';
+import { analyzeImage, AIAnalysisResult, getHazardFromAI } from '../utils/aiAnalysis';
 
 interface Props {
   userId: string;
@@ -34,6 +35,11 @@ export default function ReportPage({ userId, onReportSubmitted }: Props) {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // AI Analysis
+  const [aiAnalyzing, setAiAnalyzing] = useState(false);
+  const [aiResult, setAiResult] = useState<AIAnalysisResult | null>(null);
+  const [aiProgress, setAiProgress] = useState(0);
 
   // Camera modal
   const [showCamera, setShowCamera] = useState(false);
@@ -113,11 +119,13 @@ export default function ReportPage({ userId, onReportSubmitted }: Props) {
         if (!blob) return;
         const file = new File([blob], `photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
         setImageFile(file);
-        setImageUrl(canvas.toDataURL('image/jpeg', 0.9));
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+        setImageUrl(dataUrl);
         stopCamera();
         setShowCamera(false);
         setCameraError('');
         setTimeout(() => setCapturing(false), 300);
+        runAiAnalysis(dataUrl);
       },
       'image/jpeg',
       0.9
@@ -157,6 +165,30 @@ export default function ReportPage({ userId, onReportSubmitted }: Props) {
     }
   };
 
+  // ─── AI Analysis ──────────────────────────────────────────
+  const runAiAnalysis = async (source: string | File) => {
+    setAiAnalyzing(true);
+    setAiResult(null);
+    setAiProgress(0);
+    const interval = setInterval(() => {
+      setAiProgress(prev => Math.min(prev + Math.random() * 15 + 5, 90));
+    }, 200);
+    try {
+      const result = await analyzeImage(source);
+      clearInterval(interval);
+      setAiProgress(100);
+      setAiResult(result);
+      // Auto-suggest hazard type from AI detection
+      const suggested = getHazardFromAI(result.detected);
+      if (suggested) setHazardType(suggested as HazardType);
+    } catch (err) {
+      clearInterval(interval);
+      console.warn('AI analysis failed:', err);
+    } finally {
+      setAiAnalyzing(false);
+    }
+  };
+
   // ─── File upload ──────────────────────────────────────────
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -167,7 +199,11 @@ export default function ReportPage({ userId, onReportSubmitted }: Props) {
     }
     setImageFile(file);
     const reader = new FileReader();
-    reader.onload = (ev) => setImageUrl(ev.target?.result as string);
+    reader.onload = (ev) => {
+      const dataUrl = ev.target?.result as string;
+      setImageUrl(dataUrl);
+      runAiAnalysis(dataUrl);
+    };
     reader.readAsDataURL(file);
   };
 
@@ -191,6 +227,9 @@ export default function ReportPage({ userId, onReportSubmitted }: Props) {
         description: description.trim(),
         latitude,
         longitude,
+        ai_detected: aiResult?.detected || undefined,
+        ai_severity: aiResult?.severity || undefined,
+        ai_confidence: aiResult?.confidence || undefined,
       });
       setSubmitted(true);
       onReportSubmitted();
@@ -316,16 +355,21 @@ export default function ReportPage({ userId, onReportSubmitted }: Props) {
 
         {/* Photo Section */}
         <div>
-          <label className="block text-sm font-semibold text-gray-700 mb-2">📸 Photo Evidence</label>
+         <label className="block text-sm font-semibold text-gray-700 mb-2">📸 Photo Evidence</label>
           {imageUrl ? (
             <div className="relative rounded-2xl overflow-hidden shadow-md">
-              <img src={imageUrl} alt="Hazard" className="w-full h-48 object-cover" />
+              <img src={aiResult?.annotated_image || imageUrl} alt="Hazard" className="w-full h-48 object-cover" />
               <button
-                onClick={() => { setImageUrl(''); setImageFile(null); }}
+                onClick={() => { setImageUrl(''); setImageFile(null); setAiResult(null); setAiProgress(0); }}
                 className="absolute top-2 right-2 w-8 h-8 bg-black/50 backdrop-blur-sm rounded-full flex items-center justify-center text-white"
               >
                 <X size={16} />
               </button>
+              {aiResult?.annotated_image && (
+                <div className="absolute bottom-2 left-2 px-2 py-1 bg-black/60 backdrop-blur-sm rounded-lg text-[10px] font-bold text-green-300 flex items-center gap-1">
+                  🤖 AI Annotated • {aiResult.detection_count} issue{aiResult.detection_count !== 1 ? 's' : ''} found
+                </div>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-3">
@@ -355,6 +399,93 @@ export default function ReportPage({ userId, onReportSubmitted }: Props) {
           <p className="text-xs text-gray-400 mt-1.5 flex items-center gap-1">
             <ImageIcon size={12} /> Optional • Max 5MB • JPEG, PNG
           </p>
+
+          {/* ── AI Analysis Results ── */}
+          {aiAnalyzing && (
+            <div className="mt-3 bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-200 rounded-2xl p-4">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="w-8 h-8 bg-indigo-100 rounded-lg flex items-center justify-center">
+                  <span className="text-lg animate-pulse">🤖</span>
+                </div>
+                <div className="flex-1">
+                  <div className="text-sm font-bold text-indigo-700">AI Analyzing Image...</div>
+                  <div className="text-[11px] text-indigo-400">Detecting road damage patterns</div>
+                </div>
+              </div>
+              <div className="w-full bg-indigo-100 rounded-full h-2 overflow-hidden">
+                <div
+                  className="bg-gradient-to-r from-indigo-500 to-purple-500 h-full rounded-full transition-all duration-300"
+                  style={{ width: `${aiProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {aiResult && !aiAnalyzing && (
+            <div className="mt-3 bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-200 rounded-2xl p-4 space-y-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 bg-indigo-100 rounded-xl flex items-center justify-center">
+                  <span className="text-lg">🤖</span>
+                </div>
+                <div className="flex-1">
+                  <div className="text-xs font-bold text-indigo-400 uppercase tracking-wider">AI Detection</div>
+                  <div className="text-sm font-bold text-indigo-800">{aiResult.detected}</div>
+                </div>
+                <div className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                  aiResult.severity === 'High' ? 'bg-red-100 text-red-700' :
+                  aiResult.severity === 'Medium' ? 'bg-amber-100 text-amber-700' :
+                  'bg-green-100 text-green-700'
+                }`}>
+                  {aiResult.severity} Severity
+                </div>
+              </div>
+              {/* Confidence bar */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[11px] font-semibold text-indigo-500">Confidence</span>
+                  <span className="text-[11px] font-bold text-indigo-700">{aiResult.confidence}%</span>
+                </div>
+                <div className="w-full bg-indigo-100 rounded-full h-2.5 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-700 ${
+                      aiResult.confidence > 85 ? 'bg-gradient-to-r from-green-400 to-emerald-500' :
+                      aiResult.confidence > 70 ? 'bg-gradient-to-r from-indigo-400 to-purple-500' :
+                      'bg-gradient-to-r from-amber-400 to-orange-500'
+                    }`}
+                    style={{ width: `${aiResult.confidence}%` }}
+                  />
+                </div>
+              </div>
+              {/* Detection list */}
+              {aiResult.detections.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider">Detected Issues</div>
+                  {aiResult.detections.map((det, i) => (
+                    <div key={i} className="flex items-center gap-2 bg-white/60 rounded-lg px-3 py-1.5">
+                      <span className={`w-2 h-2 rounded-full ${
+                        det.label === 'pothole' ? 'bg-red-500' :
+                        det.label === 'crack' ? 'bg-orange-500' :
+                        det.label === 'water_clogging' ? 'bg-blue-500' :
+                        'bg-yellow-500'
+                      }`} />
+                      <span className="text-xs font-semibold text-slate-700 flex-1 capitalize">{det.label.replace('_', ' ')}</span>
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                        det.severity === 'High' ? 'bg-red-100 text-red-600' :
+                        det.severity === 'Medium' ? 'bg-amber-100 text-amber-600' :
+                        'bg-green-100 text-green-600'
+                      }`}>{det.severity}</span>
+                      <span className="text-[10px] font-bold text-indigo-600">{Math.round(det.confidence * 100)}%</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="text-[10px] text-indigo-400 flex items-center gap-1">
+                ⚡ Processed in {(aiResult.processing_time_ms / 1000).toFixed(1)}s
+                {aiResult.detected !== 'No Damage' && ' • Hazard type auto-selected'}
+                {aiResult.annotated_image && ' • Bounding boxes drawn'}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Hazard Type */}
