@@ -178,9 +178,11 @@ export default function ReportPage({ userId, onReportSubmitted }: Props) {
       clearInterval(interval);
       setAiProgress(100);
       setAiResult(result);
-      // Auto-suggest hazard type from AI detection
+      // Auto-suggest hazard type from AI detection if confidence is high enough
       const suggested = getHazardFromAI(result.detected);
-      if (suggested) setHazardType(suggested as HazardType);
+      if (suggested && result.confidence >= 60) {
+        setHazardType(suggested as HazardType);
+      }
     } catch (err) {
       clearInterval(interval);
       console.warn('AI analysis failed:', err);
@@ -483,7 +485,11 @@ export default function ReportPage({ userId, onReportSubmitted }: Props) {
               )}
               <div className="text-[10px] text-indigo-400 flex items-center gap-1">
                 ⚡ Processed in {(aiResult.processing_time_ms / 1000).toFixed(1)}s
-                {aiResult.detected !== 'No Damage' && ' • Hazard type auto-selected'}
+                {aiResult.detected !== 'No Damage' && (
+                  aiResult.confidence >= 60 
+                    ? ' • Hazard type auto-selected' 
+                    : ' • Hazard type suggested (Low Confidence)'
+                )}
                 {aiResult.annotated_image && ' • Bounding boxes drawn'}
               </div>
             </div>

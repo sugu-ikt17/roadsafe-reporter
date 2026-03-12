@@ -56,8 +56,8 @@ def detect_road_damage(image_bytes: bytes) -> DetectionResult:
     annotated = img.copy()
     detections = []
     
-    # Run YOLO inference
-    results = model.predict(img, conf=0.25, verbose=False)
+    # Run YOLO inference with increased confidence threshold to reduce false positives
+    results = model.predict(img, conf=0.40, verbose=False)
     
     # Extract YOLO bounding boxes
     if len(results) > 0 and results[0].boxes:
@@ -70,8 +70,7 @@ def detect_road_damage(image_bytes: bytes) -> DetectionResult:
             label_original = model.names[cls_id].lower()
             
             # Map YOLO classes to standard hazard types
-            # (keremberke mainly detects 'pothole')
-            label = "pothole" if "pothole" in label_original else "road_damage"
+            label = "pothole" if "pothole" in label_original else "crack" if "crack" in label_original else "road_damage"
             
             # Calculate box width/height
             bw = int(x2 - x1)
@@ -95,11 +94,16 @@ def detect_road_damage(image_bytes: bytes) -> DetectionResult:
                 description=f"YOLO detected {label} (conf {conf:.0%})"
             ))
 
-    # Optional: OpenCV fallback for cracks/water if YOLO detects nothing,
-    # but the prompt prefers pure YOLO. We'll stick to YOLO detections only.
+    # Stage 2: OpenCV fallback for Water Clogging
+    water_detections = _detect_water(img)
+    detections.extend(water_detections)
     
-    # Sort by confidence highest first
-    detections.sort(key=lambda d: d.confidence, reverse=True)
+    # Priority logic: prioritize water -> pothole -> crack -> road_damage
+    def priority_score(det):
+        p_map = {"water_clogging": 4, "pothole": 3, "crack": 2, "road_damage": 1}
+        return (p_map.get(det.label, 0), det.confidence)
+        
+    detections.sort(key=priority_score, reverse=True)
     detections = detections[:5]
 
     if not detections:
@@ -129,6 +133,57 @@ def _empty_result(summary: str) -> DetectionResult:
         overall_confidence=0.85,
         overall_severity="Low"
     )
+
+def _detect_water(img):
+    """Secondary detection method for waterlogging using HSV color/texture analysis."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    
+    # Define blue color range for sky reflections in water
+    lower_blue = np.array([90, 50, 50])
+    upper_blue = np.array([130, 255, 255])
+    mask_blue = cv2.inRange(hsv, lower_blue, upper_blue)
+    
+    # Define brown/muddy color range for dirty puddles
+    lower_brown = np.array([10, 30, 30])
+    upper_brown = np.array([30, 200, 200])
+    mask_brown = cv2.inRange(hsv, lower_brown, upper_brown)
+    
+    # Combine masks
+    mask_water = cv2.bitwise_or(mask_blue, mask_brown)
+    
+    # Noise removal and smoothing
+    kernel = np.ones((10, 10), np.uint8)
+    mask_water = cv2.morphologyEx(mask_water, cv2.MORPH_OPEN, kernel, iterations=2)
+    mask_water = cv2.morphologyEx(mask_water, cv2.MORPH_CLOSE, kernel, iterations=2)
+    
+    contours, _ = cv2.findContours(mask_water, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    
+    w_detections = []
+    h, w = img.shape[:2]
+    min_area = (w * h) * 0.08  # Water must cover at least 8% of image to trigger detection
+    
+    for cnt in contours:
+        area = cv2.contourArea(cnt)
+        if area > min_area:
+            bx, by, bw, bh = cv2.boundingRect(cnt)
+            area_ratio = area / (w * h)
+            # Confidence based on size
+            conf = min(0.92, 0.45 + area_ratio * 1.5)
+            severity = "High" if area_ratio > 0.20 else "Medium"
+            
+            # Avoid detecting entire sky in background
+            if by < h * 0.2 and bh < h * 0.4:
+                continue # Likely sky, not water on road
+                
+            w_detections.append(Detection(
+                label="water_clogging",
+                confidence=round(conf, 2),
+                severity=severity,
+                bbox=(bx, by, bw, bh),
+                description=f"Waterlogging detected via reflectance (conf {conf:.0%})"
+            ))
+            
+    return w_detections
 
 # ══════════════════════════════════════════════════════════════════
 # Drawing & Visualization
