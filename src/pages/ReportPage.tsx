@@ -429,7 +429,9 @@ export default function ReportPage({ userId, onReportSubmitted }: Props) {
                 </div>
                 <div className="flex-1">
                   <div className="text-xs font-bold text-indigo-400 uppercase tracking-wider">AI Detection</div>
-                  <div className="text-sm font-bold text-indigo-800">{aiResult.detected}</div>
+                  <div className="text-sm font-bold text-indigo-800">
+                    {aiResult.detected === 'No Damage' ? 'No visible road hazard detected' : aiResult.detected}
+                  </div>
                 </div>
                 <div className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
                   aiResult.severity === 'High' ? 'bg-red-100 text-red-700' :
