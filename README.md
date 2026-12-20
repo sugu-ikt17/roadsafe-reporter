@@ -77,7 +77,7 @@ road-project/
 
 ### 1. Clone the repository
 ```bash
-git clone https://github.com/YOUR_USERNAME/roadsafe-reporter.git
+git clone https://github.com/sugu-ikt17/roadsafe-reporter.git
 cd roadsafe-reporter
 ```
 
